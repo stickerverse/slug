@@ -124,9 +124,12 @@ export function SlugGenerator() {
         } catch (e: any) {
              updateResult(fileData.file.name, { status: 'error', slug: "Client Error", errorMessage: e.message });
         } finally {
-            processedCounter++;
-            setProcessedCount(processedCounter);
-            setProgress((processedCounter / totalFiles) * 100);
+            // This needs to be a state update to be safe with concurrent calls
+            setProcessedCount(prevCount => {
+              const newCount = prevCount + 1;
+              setProgress((newCount / totalFiles) * 100);
+              return newCount;
+            });
         }
     };
     
@@ -141,12 +144,16 @@ export function SlugGenerator() {
 
     await Promise.all(workerPromises);
 
-    const successCount = results.filter(r => r.status === 'success').length;
-    const errorCount = totalFiles - successCount;
-
-    toast({
-        title: "Processing Complete!",
-        description: `Generated ${successCount} slugs. ${errorCount > 0 ? `${errorCount} failed.` : ''}`,
+    // We need to read the latest state of results here, not the stale closure one.
+    setResults(currentResults => {
+        const successCount = currentResults.filter(r => r.status === 'success').length;
+        const errorCount = totalFiles - successCount;
+    
+        toast({
+            title: "Processing Complete!",
+            description: `Generated ${successCount} slugs. ${errorCount > 0 ? `${errorCount} failed.` : ''}`,
+        });
+        return currentResults;
     });
     
     setIsLoading(false);
@@ -185,6 +192,7 @@ export function SlugGenerator() {
           <label
             htmlFor="folder-upload"
             className="relative block cursor-pointer rounded-lg border-2 border-dashed border-border p-8 text-center transition-colors hover:border-primary/50 hover:bg-accent/50"
+            onClick={() => fileInputRef.current?.click()}
           >
             <FolderUp className="mx-auto mb-4 h-10 w-10 text-muted-foreground" />
             <p className="font-semibold text-foreground">
