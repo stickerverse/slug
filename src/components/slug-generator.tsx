@@ -25,10 +25,12 @@ import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
 import { generateSlugsForImagesAction } from "@/app/actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import Image from "next/image";
 
 interface SlugResult {
   fileName: string;
   slug: string;
+  previewUrl: string;
 }
 
 export function SlugGenerator() {
@@ -106,7 +108,16 @@ export function SlugGenerator() {
           description: result.error,
         });
       } else {
-        setGeneratedSlugs(result.slugs || []);
+        const slugsWithPreviews = (result.slugs || []).map(slugResult => {
+            const source = fileData.find(f => f.fileName === slugResult.fileName);
+            return {
+                ...slugResult,
+                previewUrl: source?.imageSource || ''
+            }
+        });
+
+        setGeneratedSlugs(slugsWithPreviews);
+
          if ((result.slugs?.length ?? 0) < fileData.length) {
           toast({
             title: "Some Images Skipped",
@@ -238,6 +249,7 @@ export function SlugGenerator() {
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead>Preview</TableHead>
                       <TableHead>File Name</TableHead>
                       <TableHead>Slug</TableHead>
                       <TableHead className="text-right"></TableHead>
@@ -246,6 +258,17 @@ export function SlugGenerator() {
                   <TableBody>
                     {generatedSlugs.map((result) => (
                       <TableRow key={result.fileName}>
+                        <TableCell>
+                           {result.previewUrl && (
+                            <Image
+                                src={result.previewUrl}
+                                alt={`Preview of ${result.fileName}`}
+                                width={64}
+                                height={64}
+                                className="h-16 w-16 rounded-md object-cover"
+                            />
+                           )}
+                        </TableCell>
                         <TableCell className="font-medium truncate max-w-xs">{result.fileName}</TableCell>
                         <TableCell className="font-code">{result.slug}</TableCell>
                         <TableCell className="text-right">
