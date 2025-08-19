@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
-import { generateSlugAction, generateSlugsForImagesAction } from "@/app/actions";
+import { generateSlugsForImagesAction } from "@/app/actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 interface SlugResult {
@@ -42,6 +42,7 @@ export function SlugGenerator() {
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = event.target.files;
     if (selectedFiles) {
+      // Accept any file that the browser identifies as an image
       setFiles(Array.from(selectedFiles).filter(file => file.type.startsWith('image/')));
     }
   };
@@ -63,16 +64,34 @@ export function SlugGenerator() {
     try {
       const imageSources = await Promise.all(
         files.map(file => {
-          return new Promise<{fileName: string, dataUri: string}>((resolve, reject) => {
+          return new Promise<{fileName: string, dataUri: string} | null>((resolve) => {
+            // We will attempt to read any file that looks like an image.
+            // If it fails, we'll resolve with null and filter it out later.
+            if (!file.type.startsWith('image/')) {
+              resolve(null);
+              return;
+            }
             const reader = new FileReader();
             reader.onload = () => resolve({ fileName: file.name, dataUri: reader.result as string });
-            reader.onerror = (error) => reject(error);
+            reader.onerror = () => resolve(null); // Gracefully fail for this file
             reader.readAsDataURL(file);
           })
         })
       );
       
-      const fileData = imageSources.map(src => ({
+      const validImageSources = imageSources.filter(Boolean) as {fileName: string, dataUri: string}[];
+
+      if (validImageSources.length === 0) {
+        toast({
+            variant: "destructive",
+            title: "No Valid Images",
+            description: "No processable image files were found in your selection.",
+        });
+        setIsLoading(false);
+        return;
+      }
+
+      const fileData = validImageSources.map(src => ({
         fileName: src.fileName,
         imageSource: src.dataUri,
         maxWords: maxWords[0]
@@ -88,6 +107,12 @@ export function SlugGenerator() {
         });
       } else {
         setGeneratedSlugs(result.slugs || []);
+         if ((result.slugs?.length ?? 0) < fileData.length) {
+          toast({
+            title: "Some Images Skipped",
+            description: "Some images could not be processed and were skipped.",
+          });
+        }
       }
     } catch (e) {
       toast({
@@ -138,7 +163,7 @@ export function SlugGenerator() {
               Click to select a folder or drop images here
             </p>
             <p className="text-sm text-muted-foreground">
-              All PNG, JPG, or WEBP images in the folder will be processed.
+              All image files in the folder will be processed.
             </p>
             {files.length > 0 && (
               <p className="mt-4 rounded-md bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
@@ -155,6 +180,7 @@ export function SlugGenerator() {
             multiple
             webkitdirectory=""
             mozdirectory=""
+            accept="image/*"
           />
         </div>
 
