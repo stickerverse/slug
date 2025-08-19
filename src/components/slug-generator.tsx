@@ -104,7 +104,6 @@ export function SlugGenerator() {
         status: 'pending'
     })));
 
-    let processedCounter = 0;
     const totalFiles = filesToProcess.length;
 
     const processQueue = [...filesToProcess];
