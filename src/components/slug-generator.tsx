@@ -4,10 +4,10 @@ import * as React from "react";
 import {
   Check,
   Copy,
-  Link,
+  FolderUp,
   Loader2,
-  Upload,
   Sparkles,
+  ClipboardCopy,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -22,72 +22,64 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { generateSlugAction } from "@/app/actions";
+import { generateSlugAction, generateSlugsForImagesAction } from "@/app/actions";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+interface SlugResult {
+  fileName: string;
+  slug: string;
+}
 
 export function SlugGenerator() {
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = React.useState("upload");
   const [maxWords, setMaxWords] = React.useState([5]);
-  const [file, setFile] = React.useState<File | null>(null);
-  const [imageUrl, setImageUrl] = React.useState("");
-  const [generatedSlug, setGeneratedSlug] = React.useState("");
+  const [files, setFiles] = React.useState<File[]>([]);
+  const [generatedSlugs, setGeneratedSlugs] = React.useState<SlugResult[]>([]);
   const [isLoading, setIsLoading] = React.useState(false);
-  const [isCopied, setIsCopied] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = event.target.files?.[0];
-    if (selectedFile) {
-      setFile(selectedFile);
+    const selectedFiles = event.target.files;
+    if (selectedFiles) {
+      setFiles(Array.from(selectedFiles).filter(file => file.type.startsWith('image/')));
     }
   };
 
-  const handleGenerateSlug = async () => {
+  const handleGenerateSlugs = async () => {
     setIsLoading(true);
-    setGeneratedSlug("");
+    setGeneratedSlugs([]);
 
-    let imageSource = "";
-    if (activeTab === "upload" && file) {
-      try {
-        imageSource = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = (error) => reject(error);
-          reader.readAsDataURL(file);
-        });
-      } catch (error) {
-        toast({
-          variant: "destructive",
-          title: "Error Reading File",
-          description: "Could not read the selected image file. Please try again.",
-        });
-        setIsLoading(false);
-        return;
-      }
-    } else if (activeTab === "url" && imageUrl) {
-      imageSource = imageUrl;
-    } else {
+    if (files.length === 0) {
       toast({
         variant: "destructive",
         title: "Input Missing",
-        description: "Please provide an image file or a URL.",
+        description: "Please select a folder with images.",
       });
       setIsLoading(false);
       return;
     }
 
     try {
-      const result = await generateSlugAction({
-        imageSource,
-        maxWords: maxWords[0],
-      });
+      const imageSources = await Promise.all(
+        files.map(file => {
+          return new Promise<{fileName: string, dataUri: string}>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve({ fileName: file.name, dataUri: reader.result as string });
+            reader.onerror = (error) => reject(error);
+            reader.readAsDataURL(file);
+          })
+        })
+      );
+      
+      const fileData = imageSources.map(src => ({
+        fileName: src.fileName,
+        imageSource: src.dataUri,
+        maxWords: maxWords[0]
+      }));
+
+      const result = await generateSlugsForImagesAction({ files: fileData });
+      
       if (result.error) {
         toast({
           variant: "destructive",
@@ -95,29 +87,33 @@ export function SlugGenerator() {
           description: result.error,
         });
       } else {
-        setGeneratedSlug(result.slug || "");
+        setGeneratedSlugs(result.slugs || []);
       }
     } catch (e) {
       toast({
         variant: "destructive",
         title: "An Error Occurred",
-        description: "An unexpected error occurred. Please try again later.",
+        description: "An unexpected error occurred during file processing. Please try again later.",
       });
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleCopy = () => {
-    if (!generatedSlug) return;
-    navigator.clipboard.writeText(generatedSlug);
-    setIsCopied(true);
+  const handleCopy = (slug: string) => {
+    navigator.clipboard.writeText(slug);
     toast({ title: "Copied to clipboard!" });
-    setTimeout(() => setIsCopied(false), 2000);
+  };
+  
+  const handleCopyAll = () => {
+    if (generatedSlugs.length === 0) return;
+    const allSlugs = generatedSlugs.map(r => r.slug).join('\n');
+    navigator.clipboard.writeText(allSlugs);
+    toast({ title: "All slugs copied to clipboard!" });
   };
 
   return (
-    <Card className="w-full max-w-2xl shadow-lg">
+    <Card className="w-full max-w-4xl shadow-lg">
       <CardHeader>
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary">
@@ -126,70 +122,41 @@ export function SlugGenerator() {
           <div>
             <CardTitle className="font-headline text-3xl">Slugify</CardTitle>
             <CardDescription>
-              Generate SEO-friendly slugs for your images using AI.
+              Generate SEO-friendly slugs for your images using AI. Process a whole folder at once.
             </CardDescription>
           </div>
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        <Tabs defaultValue="upload" className="w-full" onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="upload">
-              <Upload className="mr-2 h-4 w-4" />
-              Image Upload
-            </TabsTrigger>
-            <TabsTrigger value="url">
-              <Link className="mr-2 h-4 w-4" />
-              Image URL
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="upload" className="mt-6">
-            <label
-              htmlFor="image-upload"
-              className="relative block cursor-pointer rounded-lg border-2 border-dashed border-border p-8 text-center transition-colors hover:border-primary/50 hover:bg-accent/50"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-                  setFile(e.dataTransfer.files[0]);
-                }
-              }}
-            >
-              <Upload className="mx-auto mb-4 h-10 w-10 text-muted-foreground" />
-              <p className="font-semibold text-foreground">
-                Click to upload or drag and drop
+        <div>
+          <label
+            htmlFor="folder-upload"
+            className="relative block cursor-pointer rounded-lg border-2 border-dashed border-border p-8 text-center transition-colors hover:border-primary/50 hover:bg-accent/50"
+          >
+            <FolderUp className="mx-auto mb-4 h-10 w-10 text-muted-foreground" />
+            <p className="font-semibold text-foreground">
+              Click to select a folder or drop images here
+            </p>
+            <p className="text-sm text-muted-foreground">
+              All PNG, JPG, or WEBP images in the folder will be processed.
+            </p>
+            {files.length > 0 && (
+              <p className="mt-4 rounded-md bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
+                {files.length} image(s) selected.
               </p>
-              <p className="text-sm text-muted-foreground">
-                PNG, JPG, or WEBP
-              </p>
-              {file && (
-                <p className="mt-4 rounded-md bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
-                  {file.name}
-                </p>
-              )}
-            </label>
-            <Input
-              id="image-upload"
-              ref={fileInputRef}
-              type="file"
-              className="hidden"
-              onChange={handleFileChange}
-              accept="image/png, image/jpeg, image/webp"
-            />
-          </TabsContent>
-          <TabsContent value="url" className="mt-6">
-            <div className="space-y-2">
-              <Label htmlFor="image-url">Image URL</Label>
-              <Input
-                id="image-url"
-                type="url"
-                placeholder="https://example.com/image.jpg"
-                value={imageUrl}
-                onChange={(e) => setImageUrl(e.target.value)}
-              />
-            </div>
-          </TabsContent>
-        </Tabs>
+            )}
+          </label>
+          <Input
+            id="folder-upload"
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            onChange={handleFileChange}
+            multiple
+            webkitdirectory=""
+            mozdirectory=""
+          />
+        </div>
 
         <div className="space-y-3">
           <Label htmlFor="max-words">
@@ -206,8 +173,8 @@ export function SlugGenerator() {
         </div>
 
         <Button
-          onClick={handleGenerateSlug}
-          disabled={isLoading}
+          onClick={handleGenerateSlugs}
+          disabled={isLoading || files.length === 0}
           className="w-full"
           size="lg"
         >
@@ -219,47 +186,55 @@ export function SlugGenerator() {
           ) : (
             <>
               <Sparkles className="mr-2 h-5 w-5" />
-              Generate Slug
+              Generate Slugs for {files.length > 0 ? `${files.length} images` : 'Images'}
             </>
           )}
         </Button>
       </CardContent>
-      {(isLoading || generatedSlug) && (
-        <CardFooter>
-          <div className="w-full space-y-2 pt-4">
-            {isLoading && !generatedSlug && (
-              <div className="flex items-center justify-center space-x-2 text-muted-foreground">
+      {(isLoading || generatedSlugs.length > 0) && (
+        <CardFooter className="flex-col items-start">
+           {isLoading && (
+              <div className="w-full flex items-center justify-center space-x-2 text-muted-foreground py-4">
                 <Loader2 className="h-5 w-5 animate-spin" />
-                <span>Analyzing image and generating slug...</span>
+                <span>Analyzing images and generating slugs... This may take a moment.</span>
               </div>
             )}
-            {generatedSlug && (
-              <div className="space-y-2">
-                <Label htmlFor="slug-output">Generated Slug</Label>
-                <div className="relative">
-                  <Input
-                    id="slug-output"
-                    readOnly
-                    value={generatedSlug}
-                    className="font-code pr-12 text-base"
-                  />
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="absolute right-1 top-1/2 h-8 w-8 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    onClick={handleCopy}
-                  >
-                    {isCopied ? (
-                      <Check className="h-4 w-4" />
-                    ) : (
-                      <Copy className="h-4 w-4" />
-                    )}
-                    <span className="sr-only">Copy slug</span>
-                  </Button>
-                </div>
+          {generatedSlugs.length > 0 && (
+            <div className="w-full space-y-4 pt-4">
+               <div className="flex justify-between items-center">
+                <Label htmlFor="slug-output">Generated Slugs</Label>
+                <Button variant="outline" size="sm" onClick={handleCopyAll}>
+                  <ClipboardCopy className="mr-2 h-4 w-4" />
+                  Copy All
+                </Button>
               </div>
-            )}
-          </div>
+              <div className="w-full rounded-md border max-h-96 overflow-y-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>File Name</TableHead>
+                      <TableHead>Slug</TableHead>
+                      <TableHead className="text-right"></TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {generatedSlugs.map((result) => (
+                      <TableRow key={result.fileName}>
+                        <TableCell className="font-medium truncate max-w-xs">{result.fileName}</TableCell>
+                        <TableCell className="font-code">{result.slug}</TableCell>
+                        <TableCell className="text-right">
+                          <Button size="icon" variant="ghost" onClick={() => handleCopy(result.slug)}>
+                             <Copy className="h-4 w-4" />
+                             <span className="sr-only">Copy slug</span>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </div>
+          )}
         </CardFooter>
       )}
     </Card>
