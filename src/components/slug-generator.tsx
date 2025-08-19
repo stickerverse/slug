@@ -43,7 +43,7 @@ interface SlugResult {
   errorMessage?: string;
 }
 
-const CONCURRENT_LIMIT = 5; // Number of images to process in parallel
+const CONCURRENT_LIMIT = 10; // Number of images to process in parallel
 
 export function SlugGenerator() {
   const { toast } = useToast();
@@ -94,7 +94,7 @@ export function SlugGenerator() {
                 previewUrl: string;
              }>((resolve, reject) => {
                 const reader = new FileReader();
-                const uniqueId = `${file.name}-${file.lastModified}-${index}`;
+                const uniqueId = `${file.name}-${file.lastModified}-${file.size}-${index}`;
                 reader.onload = () => resolve({
                     id: uniqueId,
                     file, 
