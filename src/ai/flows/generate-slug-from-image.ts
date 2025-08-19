@@ -32,14 +32,17 @@ const prompt = ai.definePrompt({
   name: 'generateSlugFromImagePrompt',
   input: {schema: GenerateSlugFromImageInputSchema},
   output: {schema: GenerateSlugFromImageOutputSchema},
-  prompt: `You are an SEO expert. Generate an SEO-friendly slug that describes the content of the image provided.
+  prompt: `You are an SEO expert. Your task is to generate an SEO-friendly slug based on the provided image.
 
-  The slug should be concise and use relevant keywords.
-  The slug must be no more than {{maxWords}} words long.
+Instructions:
+1.  Analyze the image content.
+2.  Create a descriptive slug using relevant keywords.
+3.  The slug must be no more than {{maxWords}} words long.
+4.  The output must be only the slug and nothing else.
 
-  Analyze the following image to generate the slug:
-  {{media url=imageSource}}
-  `,
+Image to analyze:
+{{media url=imageSource}}
+`,
 });
 
 const generateSlugFromImageFlow = ai.defineFlow(
