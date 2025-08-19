@@ -33,7 +33,10 @@ import { Progress } from "@/components/ui/progress";
 type SlugStatus = 'pending' | 'success' | 'error';
 
 interface SlugResult {
+  id: string; // Unique identifier for each file
+  file: File;
   fileName: string;
+  filePath?: string; //webkitRelativePath
   slug: string;
   previewUrl: string;
   status: SlugStatus;
@@ -63,8 +66,8 @@ export function SlugGenerator() {
     }
   };
   
-  const updateResult = (fileName: string, update: Partial<SlugResult>) => {
-     setResults(prev => prev.map(r => r.fileName === fileName ? {...r, ...update} : r));
+  const updateResult = (id: string, update: Partial<SlugResult>) => {
+     setResults(prev => prev.map(r => r.id === id ? {...r, ...update} : r));
   };
 
   const handleGenerateSlugs = async () => {
@@ -83,10 +86,17 @@ export function SlugGenerator() {
     }
 
     const filesToProcess = await Promise.all(
-        files.map(file => 
-            new Promise<{file: File, dataUri: string, previewUrl: string}>((resolve, reject) => {
+        files.map((file, index) => 
+            new Promise<{
+                id: string;
+                file: File;
+                dataUri: string;
+                previewUrl: string;
+             }>((resolve, reject) => {
                 const reader = new FileReader();
+                const uniqueId = `${file.name}-${file.lastModified}-${index}`;
                 reader.onload = () => resolve({
+                    id: uniqueId,
                     file, 
                     dataUri: reader.result as string,
                     previewUrl: URL.createObjectURL(file) // More efficient for local preview
@@ -98,7 +108,10 @@ export function SlugGenerator() {
     );
     
     setResults(filesToProcess.map(f => ({
+        id: f.id,
+        file: f.file,
         fileName: f.file.name,
+        filePath: (f.file as any).webkitRelativePath || undefined,
         slug: '',
         previewUrl: f.previewUrl,
         status: 'pending'
@@ -108,7 +121,7 @@ export function SlugGenerator() {
 
     const processQueue = [...filesToProcess];
 
-    const processFile = async (fileData: {file: File, dataUri: string}) => {
+    const processFile = async (fileData: {id: string, file: File, dataUri: string}) => {
         try {
             const result = await generateSlugAction({
                 imageSource: fileData.dataUri,
@@ -116,12 +129,12 @@ export function SlugGenerator() {
             });
 
             if (result.error || !result.slug) {
-                 updateResult(fileData.file.name, { status: 'error', slug: "Generation Failed", errorMessage: result.error });
+                 updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: result.error });
             } else {
-                 updateResult(fileData.file.name, { status: 'success', slug: result.slug });
+                 updateResult(fileData.id, { status: 'success', slug: result.slug });
             }
         } catch (e: any) {
-             updateResult(fileData.file.name, { status: 'error', slug: "Client Error", errorMessage: e.message });
+             updateResult(fileData.id, { status: 'error', slug: "Client Error", errorMessage: e.message });
         } finally {
             // This needs to be a state update to be safe with concurrent calls
             setProcessedCount(prevCount => {
@@ -283,7 +296,7 @@ export function SlugGenerator() {
                   </TableHeader>
                   <TableBody>
                     {results.map((result) => (
-                      <TableRow key={result.fileName} data-status={result.status}>
+                      <TableRow key={result.id} data-status={result.status}>
                         <TableCell>
                            {result.previewUrl ? (
                             <Image
@@ -295,7 +308,10 @@ export function SlugGenerator() {
                             />
                            ) : <div className="h-16 w-16 rounded-md bg-muted flex items-center justify-center"><FileImage className="w-8 h-8 text-muted-foreground"/></div> }
                         </TableCell>
-                        <TableCell className="font-medium truncate max-w-xs align-top pt-5">{result.fileName}</TableCell>
+                        <TableCell className="font-medium truncate max-w-xs align-top pt-5">
+                          <div>{result.fileName}</div>
+                          {result.filePath && <div className="text-xs text-muted-foreground truncate">{result.filePath}</div>}
+                        </TableCell>
                         <TableCell className="font-code align-top pt-5">
                             {result.status === 'pending' && <div className="flex items-center text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" /><span>Pending...</span></div>}
                             {result.status === 'success' && result.slug}
