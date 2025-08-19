@@ -26,6 +26,7 @@ import { useToast } from "@/hooks/use-toast";
 import { generateSlugsForImagesAction } from "@/app/actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import Image from "next/image";
+import { Progress } from "@/components/ui/progress";
 
 interface SlugResult {
   fileName: string;
@@ -40,18 +41,22 @@ export function SlugGenerator() {
   const [generatedSlugs, setGeneratedSlugs] = React.useState<SlugResult[]>([]);
   const [isLoading, setIsLoading] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = React.useState(0);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = event.target.files;
     if (selectedFiles) {
       // Accept any file that the browser identifies as an image
       setFiles(Array.from(selectedFiles).filter(file => file.type.startsWith('image/')));
+      setGeneratedSlugs([]);
+      setProgress(0);
     }
   };
 
   const handleGenerateSlugs = async () => {
     setIsLoading(true);
     setGeneratedSlugs([]);
+    setProgress(0);
 
     if (files.length === 0) {
       toast({
@@ -67,15 +72,13 @@ export function SlugGenerator() {
       const imageSources = await Promise.all(
         files.map(file => {
           return new Promise<{fileName: string, dataUri: string} | null>((resolve) => {
-            // We will attempt to read any file that looks like an image.
-            // If it fails, we'll resolve with null and filter it out later.
             if (!file.type.startsWith('image/')) {
               resolve(null);
               return;
             }
             const reader = new FileReader();
             reader.onload = () => resolve({ fileName: file.name, dataUri: reader.result as string });
-            reader.onerror = () => resolve(null); // Gracefully fail for this file
+            reader.onerror = () => resolve(null);
             reader.readAsDataURL(file);
           })
         })
@@ -92,16 +95,26 @@ export function SlugGenerator() {
         setIsLoading(false);
         return;
       }
-
+      
+      const totalFiles = validImageSources.length;
       const fileData = validImageSources.map(src => ({
         fileName: src.fileName,
         imageSource: src.dataUri,
         maxWords: maxWords[0]
       }));
 
+      // This is a simplified simulation of progress.
+      // A more complex implementation could use streaming or polling.
+      const progressInterval = setInterval(() => {
+        setProgress(prev => Math.min(prev + 5, 95));
+      }, 500);
+
       const result = await generateSlugsForImagesAction({ files: fileData });
       
-      if (result.error) {
+      clearInterval(progressInterval);
+      setProgress(100);
+
+      if (result.error && (!result.slugs || result.slugs.length === 0)) {
         toast({
           variant: "destructive",
           title: "Generation Failed",
@@ -118,11 +131,16 @@ export function SlugGenerator() {
 
         setGeneratedSlugs(slugsWithPreviews);
 
-         if ((result.slugs?.length ?? 0) < fileData.length) {
-          toast({
-            title: "Some Images Skipped",
-            description: "Some images could not be processed and were skipped.",
+        if (result.error) {
+           toast({
+            title: "Processing Complete with Some Errors",
+            description: result.error,
           });
+        } else {
+            toast({
+                title: "Success!",
+                description: `Successfully generated slugs for ${slugsWithPreviews.length} images.`,
+            });
         }
       }
     } catch (e) {
@@ -231,15 +249,15 @@ export function SlugGenerator() {
       {(isLoading || generatedSlugs.length > 0) && (
         <CardFooter className="flex-col items-start">
            {isLoading && (
-              <div className="w-full flex items-center justify-center space-x-2 text-muted-foreground py-4">
-                <Loader2 className="h-5 w-5 animate-spin" />
-                <span>Analyzing images and generating slugs... This may take a moment.</span>
+              <div className="w-full space-y-2 py-4">
+                  <Progress value={progress} className="w-full" />
+                  <p className="text-sm text-muted-foreground text-center">Analyzing images and generating slugs... This may take a moment for large folders.</p>
               </div>
             )}
           {generatedSlugs.length > 0 && (
             <div className="w-full space-y-4 pt-4">
                <div className="flex justify-between items-center">
-                <Label htmlFor="slug-output">Generated Slugs</Label>
+                <Label htmlFor="slug-output">Generated Slugs ({generatedSlugs.length} of {files.length})</Label>
                 <Button variant="outline" size="sm" onClick={handleCopyAll}>
                   <ClipboardCopy className="mr-2 h-4 w-4" />
                   Copy All
