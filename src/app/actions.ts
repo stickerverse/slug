@@ -40,6 +40,24 @@ interface FileData {
   maxWords: number;
 }
 
+// Function to process a single slug generation and handle potential errors
+async function processSingleFile(file: FileData): Promise<{ fileName: string; slug: string } | null> {
+  try {
+    const result = await generateSlugFromImage({
+      imageSource: file.imageSource,
+      maxWords: file.maxWords,
+    });
+    return {
+      fileName: file.fileName,
+      slug: result.slug,
+    };
+  } catch (error) {
+    console.error(`Error generating slug for ${file.fileName}:`, error);
+    // Return null or a specific error format if one file fails, so Promise.allSettled can be used
+    return null;
+  }
+}
+
 export async function generateSlugsForImagesAction(params: {
   files: FileData[];
 }): Promise<BulkActionResult> {
@@ -48,25 +66,36 @@ export async function generateSlugsForImagesAction(params: {
       return { error: "No files provided." };
     }
 
-    const slugPromises = params.files.map(async (file) => {
-      const result = await generateSlugFromImage({
-        imageSource: file.imageSource,
-        maxWords: file.maxWords,
-      });
-      return {
-        fileName: file.fileName,
-        slug: result.slug,
-      };
-    });
+    const CONCURRENCY_LIMIT = 5;
+    const results: { fileName: string; slug: string }[] = [];
+    const filesToProcess = [...params.files];
 
-    const slugs = await Promise.all(slugPromises);
-    return { slugs };
+    // Process files in concurrent batches
+    while (filesToProcess.length > 0) {
+      const batch = filesToProcess.splice(0, CONCURRENCY_LIMIT);
+      const batchPromises = batch.map(processSingleFile);
+      const batchResults = await Promise.all(batchPromises);
+
+      for (const result of batchResults) {
+        if (result) {
+          results.push(result);
+        }
+      }
+    }
+    
+    if (results.length === 0 && params.files.length > 0) {
+       return {
+          error: "Failed to generate slugs for all images. This could be due to a temporary issue with the AI service or invalid image files."
+       }
+    }
+
+    return { slugs: results.sort((a, b) => a.fileName.localeCompare(b.fileName)) };
     
   } catch (error) {
     console.error("Error generating slugs in bulk:", error);
     return {
       error:
-        "Failed to generate slugs for one or more images. Please try again later.",
+        "An unexpected error occurred while generating slugs. Please try again later.",
     };
   }
 }
