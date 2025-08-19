@@ -8,6 +8,8 @@ import {
   Loader2,
   Sparkles,
   ClipboardCopy,
+  AlertTriangle,
+  FileImage,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -23,135 +25,131 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
-import { generateSlugsForImagesAction } from "@/app/actions";
+import { generateSlugAction } from "@/app/actions";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import Image from "next/image";
 import { Progress } from "@/components/ui/progress";
+
+type SlugStatus = 'pending' | 'success' | 'error';
 
 interface SlugResult {
   fileName: string;
   slug: string;
   previewUrl: string;
+  status: SlugStatus;
+  errorMessage?: string;
 }
+
+const CONCURRENT_LIMIT = 5; // Number of images to process in parallel
 
 export function SlugGenerator() {
   const { toast } = useToast();
   const [maxWords, setMaxWords] = React.useState([5]);
   const [files, setFiles] = React.useState<File[]>([]);
-  const [generatedSlugs, setGeneratedSlugs] = React.useState<SlugResult[]>([]);
+  const [results, setResults] = React.useState<SlugResult[]>([]);
   const [isLoading, setIsLoading] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const [progress, setProgress] = React.useState(0);
+  const [processedCount, setProcessedCount] = React.useState(0);
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = event.target.files;
     if (selectedFiles) {
-      // Accept any file that the browser identifies as an image
-      setFiles(Array.from(selectedFiles).filter(file => file.type.startsWith('image/')));
-      setGeneratedSlugs([]);
+      const imageFiles = Array.from(selectedFiles).filter(file => file.type.startsWith('image/'));
+      setFiles(imageFiles);
+      setResults([]);
       setProgress(0);
+      setProcessedCount(0);
     }
+  };
+  
+  const updateResult = (fileName: string, update: Partial<SlugResult>) => {
+     setResults(prev => prev.map(r => r.fileName === fileName ? {...r, ...update} : r));
   };
 
   const handleGenerateSlugs = async () => {
     setIsLoading(true);
-    setGeneratedSlugs([]);
+    setProcessedCount(0);
     setProgress(0);
-
+    
     if (files.length === 0) {
       toast({
         variant: "destructive",
         title: "Input Missing",
-        description: "Please select a folder with images.",
+        description: "Please select one or more image files.",
       });
       setIsLoading(false);
       return;
     }
 
-    try {
-      const imageSources = await Promise.all(
-        files.map(file => {
-          return new Promise<{fileName: string, dataUri: string} | null>((resolve) => {
-            if (!file.type.startsWith('image/')) {
-              resolve(null);
-              return;
-            }
-            const reader = new FileReader();
-            reader.onload = () => resolve({ fileName: file.name, dataUri: reader.result as string });
-            reader.onerror = () => resolve(null);
-            reader.readAsDataURL(file);
-          })
-        })
-      );
-      
-      const validImageSources = imageSources.filter(Boolean) as {fileName: string, dataUri: string}[];
+    const filesToProcess = await Promise.all(
+        files.map(file => 
+            new Promise<{file: File, dataUri: string, previewUrl: string}>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve({
+                    file, 
+                    dataUri: reader.result as string,
+                    previewUrl: URL.createObjectURL(file) // More efficient for local preview
+                });
+                reader.onerror = (err) => reject(err);
+                reader.readAsDataURL(file);
+            })
+        )
+    );
+    
+    setResults(filesToProcess.map(f => ({
+        fileName: f.file.name,
+        slug: '',
+        previewUrl: f.previewUrl,
+        status: 'pending'
+    })));
 
-      if (validImageSources.length === 0) {
-        toast({
-            variant: "destructive",
-            title: "No Valid Images",
-            description: "No processable image files were found in your selection.",
-        });
-        setIsLoading(false);
-        return;
-      }
-      
-      const totalFiles = validImageSources.length;
-      const fileData = validImageSources.map(src => ({
-        fileName: src.fileName,
-        imageSource: src.dataUri,
-        maxWords: maxWords[0]
-      }));
+    let processedCounter = 0;
+    const totalFiles = filesToProcess.length;
 
-      // This is a simplified simulation of progress.
-      // A more complex implementation could use streaming or polling.
-      const progressInterval = setInterval(() => {
-        setProgress(prev => Math.min(prev + 5, 95));
-      }, 500);
+    const processQueue = [...filesToProcess];
 
-      const result = await generateSlugsForImagesAction({ files: fileData });
-      
-      clearInterval(progressInterval);
-      setProgress(100);
-
-      if (result.error && (!result.slugs || result.slugs.length === 0)) {
-        toast({
-          variant: "destructive",
-          title: "Generation Failed",
-          description: result.error,
-        });
-      } else {
-        const slugsWithPreviews = (result.slugs || []).map(slugResult => {
-            const source = fileData.find(f => f.fileName === slugResult.fileName);
-            return {
-                ...slugResult,
-                previewUrl: source?.imageSource || ''
-            }
-        });
-
-        setGeneratedSlugs(slugsWithPreviews);
-
-        if (result.error) {
-           toast({
-            title: "Processing Complete with Some Errors",
-            description: result.error,
-          });
-        } else {
-            toast({
-                title: "Success!",
-                description: `Successfully generated slugs for ${slugsWithPreviews.length} images.`,
+    const processFile = async (fileData: {file: File, dataUri: string}) => {
+        try {
+            const result = await generateSlugAction({
+                imageSource: fileData.dataUri,
+                maxWords: maxWords[0],
             });
+
+            if (result.error || !result.slug) {
+                 updateResult(fileData.file.name, { status: 'error', slug: "Generation Failed", errorMessage: result.error });
+            } else {
+                 updateResult(fileData.file.name, { status: 'success', slug: result.slug });
+            }
+        } catch (e: any) {
+             updateResult(fileData.file.name, { status: 'error', slug: "Client Error", errorMessage: e.message });
+        } finally {
+            processedCounter++;
+            setProcessedCount(processedCounter);
+            setProgress((processedCounter / totalFiles) * 100);
         }
-      }
-    } catch (e) {
-      toast({
-        variant: "destructive",
-        title: "An Error Occurred",
-        description: "An unexpected error occurred during file processing. Please try again later.",
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    };
+    
+    const workerPromises = Array(CONCURRENT_LIMIT).fill(Promise.resolve()).map(async () => {
+        while(processQueue.length > 0) {
+            const fileToProcess = processQueue.shift();
+            if(fileToProcess) {
+                await processFile(fileToProcess);
+            }
+        }
+    });
+
+    await Promise.all(workerPromises);
+
+    const successCount = results.filter(r => r.status === 'success').length;
+    const errorCount = totalFiles - successCount;
+
+    toast({
+        title: "Processing Complete!",
+        description: `Generated ${successCount} slugs. ${errorCount > 0 ? `${errorCount} failed.` : ''}`,
+    });
+    
+    setIsLoading(false);
   };
 
   const handleCopy = (slug: string) => {
@@ -160,10 +158,11 @@ export function SlugGenerator() {
   };
   
   const handleCopyAll = () => {
-    if (generatedSlugs.length === 0) return;
-    const allSlugs = generatedSlugs.map(r => r.slug).join('\n');
+    const successfulSlugs = results.filter(r => r.status === 'success').map(r => r.slug);
+    if (successfulSlugs.length === 0) return;
+    const allSlugs = successfulSlugs.join('\n');
     navigator.clipboard.writeText(allSlugs);
-    toast({ title: "All slugs copied to clipboard!" });
+    toast({ title: `Copied ${successfulSlugs.length} slugs to clipboard!` });
   };
 
   return (
@@ -246,38 +245,40 @@ export function SlugGenerator() {
           )}
         </Button>
       </CardContent>
-      {(isLoading || generatedSlugs.length > 0) && (
+      {(isLoading || results.length > 0) && (
         <CardFooter className="flex-col items-start">
            {isLoading && (
               <div className="w-full space-y-2 py-4">
                   <Progress value={progress} className="w-full" />
-                  <p className="text-sm text-muted-foreground text-center">Analyzing images and generating slugs... This may take a moment for large folders.</p>
+                  <p className="text-sm text-muted-foreground text-center">
+                    Processing: {processedCount} of {files.length} images analyzed...
+                  </p>
               </div>
             )}
-          {generatedSlugs.length > 0 && (
+          {results.length > 0 && (
             <div className="w-full space-y-4 pt-4">
                <div className="flex justify-between items-center">
-                <Label htmlFor="slug-output">Generated Slugs ({generatedSlugs.length} of {files.length})</Label>
-                <Button variant="outline" size="sm" onClick={handleCopyAll}>
+                <Label htmlFor="slug-output">Generated Slugs ({results.filter(r => r.status === 'success').length} of {files.length})</Label>
+                <Button variant="outline" size="sm" onClick={handleCopyAll} disabled={results.filter(r => r.status === 'success').length === 0}>
                   <ClipboardCopy className="mr-2 h-4 w-4" />
-                  Copy All
+                  Copy All Successful
                 </Button>
               </div>
               <div className="w-full rounded-md border max-h-96 overflow-y-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Preview</TableHead>
+                      <TableHead className="w-[80px]">Preview</TableHead>
                       <TableHead>File Name</TableHead>
                       <TableHead>Slug</TableHead>
-                      <TableHead className="text-right"></TableHead>
+                      <TableHead className="text-right w-[60px]"></TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {generatedSlugs.map((result) => (
-                      <TableRow key={result.fileName}>
+                    {results.map((result) => (
+                      <TableRow key={result.fileName} data-status={result.status}>
                         <TableCell>
-                           {result.previewUrl && (
+                           {result.previewUrl ? (
                             <Image
                                 src={result.previewUrl}
                                 alt={`Preview of ${result.fileName}`}
@@ -285,12 +286,16 @@ export function SlugGenerator() {
                                 height={64}
                                 className="h-16 w-16 rounded-md object-cover"
                             />
-                           )}
+                           ) : <div className="h-16 w-16 rounded-md bg-muted flex items-center justify-center"><FileImage className="w-8 h-8 text-muted-foreground"/></div> }
                         </TableCell>
-                        <TableCell className="font-medium truncate max-w-xs">{result.fileName}</TableCell>
-                        <TableCell className="font-code">{result.slug}</TableCell>
-                        <TableCell className="text-right">
-                          <Button size="icon" variant="ghost" onClick={() => handleCopy(result.slug)}>
+                        <TableCell className="font-medium truncate max-w-xs align-top pt-5">{result.fileName}</TableCell>
+                        <TableCell className="font-code align-top pt-5">
+                            {result.status === 'pending' && <div className="flex items-center text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" /><span>Pending...</span></div>}
+                            {result.status === 'success' && result.slug}
+                            {result.status === 'error' && <div className="text-destructive flex items-center"><AlertTriangle className="mr-2 h-4 w-4" /><span>{result.slug}</span></div>}
+                        </TableCell>
+                        <TableCell className="text-right align-top pt-4">
+                          <Button size="icon" variant="ghost" onClick={() => handleCopy(result.slug)} disabled={result.status !== 'success'}>
                              <Copy className="h-4 w-4" />
                              <span className="sr-only">Copy slug</span>
                           </Button>
