@@ -44,6 +44,12 @@ interface SlugResult {
 }
 
 const CONCURRENT_LIMIT = 10; // Number of images to process in parallel
+const RETRY_LIMIT = 3; // Number of retries for a failed request
+const RETRY_DELAY = 1000; // ms to wait before retrying
+const BATCH_DELAY = 200; // ms to wait between batches
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 
 export function SlugGenerator() {
   const { toast } = useToast();
@@ -99,7 +105,7 @@ export function SlugGenerator() {
                     id: uniqueId,
                     file, 
                     dataUri: reader.result as string,
-                    previewUrl: URL.createObjectURL(file) // More efficient for local preview
+                    previewUrl: URL.createObjectURL(file)
                 });
                 reader.onerror = (err) => reject(err);
                 reader.readAsDataURL(file);
@@ -118,10 +124,9 @@ export function SlugGenerator() {
     })));
 
     const totalFiles = filesToProcess.length;
-
     const processQueue = [...filesToProcess];
 
-    const processFile = async (fileData: {id: string, file: File, dataUri: string}) => {
+    const processFile = async (fileData: {id: string, file: File, dataUri: string}, retryCount = 0) => {
         try {
             const result = await generateSlugAction({
                 imageSource: fileData.dataUri,
@@ -129,34 +134,65 @@ export function SlugGenerator() {
             });
 
             if (result.error || !result.slug) {
-                 updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: result.error });
+                 throw new Error(result.error || "Unknown error from server");
             } else {
                  updateResult(fileData.id, { status: 'success', slug: result.slug });
             }
         } catch (e: any) {
-             updateResult(fileData.id, { status: 'error', slug: "Client Error", errorMessage: e.message });
-        } finally {
-            // This needs to be a state update to be safe with concurrent calls
-            setProcessedCount(prevCount => {
-              const newCount = prevCount + 1;
-              setProgress((newCount / totalFiles) * 100);
-              return newCount;
-            });
-        }
+             if (retryCount < RETRY_LIMIT) {
+                await sleep(RETRY_DELAY * (retryCount + 1)); // Exponential backoff
+                await processFile(fileData, retryCount + 1); // Retry
+             } else {
+                updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: e.message });
+             }
+        } 
     };
     
-    const workerPromises = Array(CONCURRENT_LIMIT).fill(Promise.resolve()).map(async () => {
-        while(processQueue.length > 0) {
-            const fileToProcess = processQueue.shift();
-            if(fileToProcess) {
-                await processFile(fileToProcess);
+    const run = async () => {
+      let activePromises = 0;
+      let fileIndex = 0;
+
+      return new Promise<void>((resolve) => {
+        const checkCompletion = () => {
+          if (fileIndex >= totalFiles && activePromises === 0) {
+            resolve();
+          }
+        };
+
+        const worker = async () => {
+          while (fileIndex < totalFiles) {
+            activePromises++;
+            const currentFile = processQueue.shift();
+            if (currentFile) {
+              await processFile(currentFile);
+              setProcessedCount((prev) => {
+                const newCount = prev + 1;
+                setProgress((newCount / totalFiles) * 100);
+                return newCount;
+              });
             }
-        }
-    });
+            activePromises--;
+          }
+          checkCompletion();
+        };
 
-    await Promise.all(workerPromises);
+        const startWorkers = async () => {
+          while (fileIndex < totalFiles) {
+            const batchSize = Math.min(CONCURRENT_LIMIT - activePromises, totalFiles - fileIndex);
+            for (let i = 0; i < batchSize; i++) {
+              fileIndex++;
+              worker();
+            }
+            await sleep(BATCH_DELAY);
+          }
+        };
 
-    // We need to read the latest state of results here, not the stale closure one.
+        startWorkers();
+      });
+    };
+
+    await run();
+
     setResults(currentResults => {
         const successCount = currentResults.filter(r => r.status === 'success').length;
         const errorCount = totalFiles - successCount;
@@ -170,6 +206,7 @@ export function SlugGenerator() {
     
     setIsLoading(false);
   };
+
 
   const handleCopy = (slug: string) => {
     navigator.clipboard.writeText(slug);
