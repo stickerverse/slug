@@ -63,6 +63,6 @@ const limitSlugWordsFlow = ai.defineFlow(
   },
   async input => {
     const {output} = await prompt(input);
-    return {limitedSlug: output!.output!};
+    return output!;
   }
 );
