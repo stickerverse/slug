@@ -85,6 +85,7 @@ export async function generateSlugsForImagesAction(params: {
     
     if (results.length === 0 && params.files.length > 0) {
        return {
+          slugs: [],
           error: "Failed to generate slugs for all images. This could be due to a temporary issue with the AI service or invalid image files."
        }
     }
@@ -94,6 +95,7 @@ export async function generateSlugsForImagesAction(params: {
   } catch (error) {
     console.error("Error generating slugs in bulk:", error);
     return {
+      slugs: [],
       error:
         "An unexpected error occurred while generating slugs. Please try again later.",
     };
