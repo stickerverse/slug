@@ -55,6 +55,17 @@ export function SlugGenerator() {
   const [progress, setProgress] = React.useState(0);
   const [processedCount, setProcessedCount] = React.useState(0);
 
+  React.useEffect(() => {
+    // Cleanup function to revoke object URLs and prevent memory leaks
+    return () => {
+      results.forEach(result => {
+        if (result.previewUrl) {
+          URL.revokeObjectURL(result.previewUrl);
+        }
+      });
+    };
+  }, [results]);
+
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = event.target.files;
     if (selectedFiles) {
@@ -144,17 +155,18 @@ export function SlugGenerator() {
     
     const workerPool = async () => {
         const queue = [...filesToProcess];
-        const workers = new Array(CONCURRENT_LIMIT).fill(Promise.resolve());
-
-        const processNextInQueue = (): any => {
-            if (queue.length === 0) {
-                return null;
+        
+        const processNextInQueue = async (workerId: number): Promise<void> => {
+            while (queue.length > 0) {
+                const item = queue.shift();
+                if (item) {
+                    await processFile(item);
+                }
             }
-            const item = queue.shift()!;
-            return processFile(item).then(() => processNextInQueue());
         };
 
-        await Promise.all(workers.map(processNextInQueue));
+        const workers = Array.from({ length: CONCURRENT_LIMIT }, (_, i) => processNextInQueue(i + 1));
+        await Promise.all(workers);
     }
 
 
