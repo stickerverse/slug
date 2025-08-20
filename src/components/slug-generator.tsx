@@ -1,3 +1,6 @@
+Of course. Here is the full updated code for `stickerverse/slug/slug-4be30e46640c3b0fe9d999861e297f99220c9c2a/src/components/slug-generator.tsx` with the retry logic implemented:
+
+```tsx
 "use client";
 
 import * as React from "react";
@@ -43,7 +46,8 @@ interface SlugResult {
   errorMessage?: string;
 }
 
-const CONCURRENT_LIMIT = 10;
+const CONCURRENT_LIMIT = 3;
+const MAX_RETRIES = 3;
 
 export function SlugGenerator() {
   const { toast } = useToast();
@@ -63,6 +67,7 @@ export function SlugGenerator() {
           URL.revokeObjectURL(result.previewUrl);
         }
       });
+      console.log("Cleaned up object URLs");
     };
   }, [results]);
 
@@ -131,26 +136,37 @@ export function SlugGenerator() {
     const totalFiles = filesToProcess.length;
 
     const processFile = async (fileData: {id: string, file: File, dataUri: string}) => {
-        try {
-            const result = await generateSlugAction({
-                imageSource: fileData.dataUri,
-                maxWords: maxWords[0],
-            });
+        let retries = 0;
+        while (retries < MAX_RETRIES) {
+            try {
+                const result = await generateSlugAction({
+                    imageSource: fileData.dataUri,
+                    maxWords: maxWords[0],
+                });
 
-            if (result.error || !result.slug) {
-                 updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: result.error || "Unknown error" });
-            } else {
-                 updateResult(fileData.id, { status: 'success', slug: result.slug });
+                if (result.error || !result.slug) {
+                     throw new Error(result.error || "Unknown error");
+                } else {
+                     updateResult(fileData.id, { status: 'success', slug: result.slug });
+                     // Break the loop if successful
+                     break;
+                }
+            } catch (e: any) {
+                retries++;
+                if (retries >= MAX_RETRIES) {
+                    updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: e.message });
+                } else {
+                    // Exponential backoff: wait for 1, 2, 4 seconds before retrying
+                    const delay = Math.pow(2, retries - 1) * 1000;
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
             }
-        } catch (e: any) {
-             updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: e.message });
-        } finally {
-            setProcessedCount((prev) => {
-                const newCount = prev + 1;
-                setProgress((newCount / totalFiles) * 100);
-                return newCount;
-            });
         }
+        setProcessedCount((prev) => {
+            const newCount = prev + 1;
+            setProgress((newCount / totalFiles) * 100);
+            return newCount;
+        });
     };
     
     const workerPool = async () => {
@@ -350,3 +366,4 @@ export function SlugGenerator() {
     </Card>
   );
 }
+```
