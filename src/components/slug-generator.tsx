@@ -43,13 +43,10 @@ interface SlugResult {
   errorMessage?: string;
 }
 
-const CONCURRENT_LIMIT = 10; // Number of images to process in parallel
-const RETRY_LIMIT = 3; // Number of retries for a failed request
-const RETRY_DELAY = 1000; // ms to wait before retrying
-const BATCH_DELAY = 200; // ms to wait between batches
+const CONCURRENT_LIMIT = 10;
+const BATCH_DELAY = 100; // ms to wait between batches
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 
 export function SlugGenerator() {
   const { toast } = useToast();
@@ -126,7 +123,7 @@ export function SlugGenerator() {
     const totalFiles = filesToProcess.length;
     const processQueue = [...filesToProcess];
 
-    const processFile = async (fileData: {id: string, file: File, dataUri: string}, retryCount = 0) => {
+    const processFile = async (fileData: {id: string, file: File, dataUri: string}) => {
         try {
             const result = await generateSlugAction({
                 imageSource: fileData.dataUri,
@@ -134,17 +131,12 @@ export function SlugGenerator() {
             });
 
             if (result.error || !result.slug) {
-                 throw new Error(result.error || "Unknown error from server");
+                 updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: result.error || "Unknown error" });
             } else {
                  updateResult(fileData.id, { status: 'success', slug: result.slug });
             }
         } catch (e: any) {
-             if (retryCount < RETRY_LIMIT) {
-                await sleep(RETRY_DELAY * (retryCount + 1)); // Exponential backoff
-                await processFile(fileData, retryCount + 1); // Retry
-             } else {
-                updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: e.message });
-             }
+             updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: e.message });
         } 
     };
     
@@ -154,44 +146,62 @@ export function SlugGenerator() {
 
       return new Promise<void>((resolve) => {
         const checkCompletion = () => {
-          if (fileIndex >= totalFiles && activePromises === 0) {
+          if (processedCount >= totalFiles) {
             resolve();
           }
         };
 
         const worker = async () => {
-          while (fileIndex < totalFiles) {
-            activePromises++;
+          while (processQueue.length > 0) {
             const currentFile = processQueue.shift();
             if (currentFile) {
               await processFile(currentFile);
               setProcessedCount((prev) => {
                 const newCount = prev + 1;
                 setProgress((newCount / totalFiles) * 100);
+                if (newCount >= totalFiles) {
+                  checkCompletion();
+                }
                 return newCount;
               });
             }
-            activePromises--;
           }
-          checkCompletion();
         };
 
-        const startWorkers = async () => {
-          while (fileIndex < totalFiles) {
-            const batchSize = Math.min(CONCURRENT_LIMIT - activePromises, totalFiles - fileIndex);
-            for (let i = 0; i < batchSize; i++) {
-              fileIndex++;
-              worker();
-            }
-            await sleep(BATCH_DELAY);
+        const startWorkers = () => {
+          const workersToStart = Math.min(CONCURRENT_LIMIT, processQueue.length);
+          for (let i = 0; i < workersToStart; i++) {
+            worker();
           }
         };
 
         startWorkers();
       });
     };
+    
+    const workerPool = async () => {
+        const queue = [...filesToProcess];
 
-    await run();
+        const processNext = async () => {
+            if (queue.length === 0) return;
+            const item = queue.shift();
+            if (item) {
+                await processFile(item);
+                setProcessedCount(prev => {
+                    const newCount = prev + 1;
+                    setProgress(newCount / totalFiles * 100);
+                    return newCount;
+                });
+                await processNext();
+            }
+        };
+
+        const workers = Array(CONCURRENT_LIMIT).fill(null).map(processNext);
+        await Promise.all(workers);
+    }
+
+
+    await workerPool();
 
     setResults(currentResults => {
         const successCount = currentResults.filter(r => r.status === 'success').length;
