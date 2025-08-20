@@ -44,9 +44,6 @@ interface SlugResult {
 }
 
 const CONCURRENT_LIMIT = 10;
-const BATCH_DELAY = 100; // ms to wait between batches
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function SlugGenerator() {
   const { toast } = useToast();
@@ -121,7 +118,6 @@ export function SlugGenerator() {
     })));
 
     const totalFiles = filesToProcess.length;
-    const processQueue = [...filesToProcess];
 
     const processFile = async (fileData: {id: string, file: File, dataUri: string}) => {
         try {
@@ -137,67 +133,28 @@ export function SlugGenerator() {
             }
         } catch (e: any) {
              updateResult(fileData.id, { status: 'error', slug: "Generation Failed", errorMessage: e.message });
-        } 
-    };
-    
-    const run = async () => {
-      let activePromises = 0;
-      let fileIndex = 0;
-
-      return new Promise<void>((resolve) => {
-        const checkCompletion = () => {
-          if (processedCount >= totalFiles) {
-            resolve();
-          }
-        };
-
-        const worker = async () => {
-          while (processQueue.length > 0) {
-            const currentFile = processQueue.shift();
-            if (currentFile) {
-              await processFile(currentFile);
-              setProcessedCount((prev) => {
+        } finally {
+            setProcessedCount((prev) => {
                 const newCount = prev + 1;
                 setProgress((newCount / totalFiles) * 100);
-                if (newCount >= totalFiles) {
-                  checkCompletion();
-                }
                 return newCount;
-              });
-            }
-          }
-        };
-
-        const startWorkers = () => {
-          const workersToStart = Math.min(CONCURRENT_LIMIT, processQueue.length);
-          for (let i = 0; i < workersToStart; i++) {
-            worker();
-          }
-        };
-
-        startWorkers();
-      });
+            });
+        }
     };
     
     const workerPool = async () => {
         const queue = [...filesToProcess];
+        const workers = new Array(CONCURRENT_LIMIT).fill(Promise.resolve());
 
-        const processNext = async () => {
-            if (queue.length === 0) return;
-            const item = queue.shift();
-            if (item) {
-                await processFile(item);
-                setProcessedCount(prev => {
-                    const newCount = prev + 1;
-                    setProgress(newCount / totalFiles * 100);
-                    return newCount;
-                });
-                await processNext();
+        const processNextInQueue = (): any => {
+            if (queue.length === 0) {
+                return null;
             }
+            const item = queue.shift()!;
+            return processFile(item).then(() => processNextInQueue());
         };
 
-        const workers = Array(CONCURRENT_LIMIT).fill(null).map(processNext);
-        await Promise.all(workers);
+        await Promise.all(workers.map(processNextInQueue));
     }
 
 
