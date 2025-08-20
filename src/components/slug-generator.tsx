@@ -251,7 +251,6 @@ export function SlugGenerator() {
           <label
             htmlFor="folder-upload"
             className="relative block cursor-pointer rounded-lg border-2 border-dashed border-border p-8 text-center transition-colors hover:border-primary/50 hover:bg-accent/50"
-            onClick={() => fileInputRef.current?.click()}
           >
             <FolderUp className="mx-auto mb-4 h-10 w-10 text-muted-foreground" />
             <p className="font-semibold text-foreground">
